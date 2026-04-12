@@ -1,0 +1,10 @@
+{
+  "server": {
+    "host": "http://175.24.206.117",
+    "port": 8000
+  },
+  "endpoints": {
+    "analyze": "/api/analyze",
+    "health": "/api/health"
+  }
+}
