@@ -48,11 +48,19 @@ class ContextCoordinator private constructor(
         private const val WINDOW_CAPACITY = 15
         private const val DEBOUNCE_MS = 1000L
         private val CACHE_EXPIRY_MS = TimeUnit.MINUTES.toMillis(5)
-
         private val HIGH_RISK_WORDS = setOf(
-            "转账", "共享屏幕", "安全账户", "验证码", "银行卡", "密码",
-            "打款", "汇款", "投资", "理财", "刷单", "兼职",
-            "中奖", "领奖", "手续费", "保证金", "解冻", "账户异常"
+            // 基础金钱动作
+            "转账", "打款", "汇款", "保证金", "手续费", "解冻费", "工本费",
+            // 诱导行为
+            "共享屏幕", "录屏", "投屏", "资产清查", "笔录", "安全账户", "指定账户",
+            // 敏感身份信息
+            "验证码", "校验码", "动态码", "身份证号", "手持身份证", "银行卡号",
+            // 诈骗场景：刷单返利
+            "刷单", "兼职", "佣金", "返利", "日结", "任务包", "垫付", "代付",
+            // 诈骗场景：公检法
+            "逮捕令", "通缉令", "洗钱", "涉案", "刑事", "侦查", "公安局", "检察院",
+            // 诈骗场景：金融理财
+            "理财", "内幕", "漏洞", "带路", "高收益", "虚拟币", "USDT", "贷款", "征信", "黑名单"
         )
 
         fun getInstance(
@@ -202,44 +210,82 @@ class ContextCoordinator private constructor(
         try {
             if (!ScreenshotUtils.checkStoragePermission(appContext)) return
 
-            // --- 核心修复点：从跟踪器获取当前 Activity ---
-            val currentAct = ActivityTracker.getCurrentActivity()
-            if (currentAct == null) {
-                // 如果拿不到 Activity（比如处于后台），则无法通过这种方式截图
+            // 核心修复：使用无障碍服务的物理截图
+            val accService = com.example.fanzha.service.AntiFraudAccessibilityService.getInstance()
+            
+            if (accService == null) {
+                // 无障碍服务没开，没法物理截图
                 return
             }
 
-            val bitmap = ScreenshotUtils.captureActivityScreen(currentAct)
-            if (bitmap == null) return
+            // 调用无障碍服务的物理截图
+            accService.takeScreenshot(object : com.example.fanzha.service.AntiFraudAccessibilityService.Companion.ScreenshotCallback {
+                override fun onScreenshotSuccess(bitmap: android.graphics.Bitmap) {
+                    // 截图成功！这是真正的当前屏幕（比如微信聊天界面）
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        try {
+                            // 1. 保存这张物理截图
+                            val screenshotFile = com.example.fanzha.utils.ScreenshotUtils.saveScreenshotToFile(bitmap, appContext)
+                            
+                            if (screenshotFile != null) {
+                                // 2. 调用公开方法处理图片分析
+                                performImageAnalysis(screenshotFile)
+                            }
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
+                    }
+                }
 
-            val imageFile = ScreenshotUtils.saveScreenshotToFile(bitmap, appContext)
-            if (imageFile == null) return
+                override fun onScreenshotFailed(error: String) {
+                    // 截图失败的日志记录
+                    android.util.Log.e("ContextCoordinator", "自动物理截屏失败: $error")
+                }
+            })
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
 
-            // --- 核心修复点：使用 OkHttp 4 扩展函数语法 ---
+    // ==================== 新增：供外部（悬浮窗）手动调用的图像分析 ====================
+    
+    /**
+     * 接收外部传入的截图文件进行手动研判
+     * 注意：这里没有 private，所以外部可以访问
+     */
+    suspend fun performImageAnalysis(imageFile: File) {
+        try {
+            // 1. 构建图片请求体
             val requestBody = imageFile.asRequestBody("image/jpeg".toMediaTypeOrNull())
-
             val filePart = MultipartBody.Part.createFormData(
                 "file",
                 imageFile.name,
                 requestBody
             )
 
+            // 2. 构建用户画像请求体
             val userProfile = getUserProfile()
             val userProfileBody = userProfile.toRequestBody("text/plain".toMediaTypeOrNull())
 
+            // 3. 发送网络请求
             val imageResponse = apiService.analyzeImage(
                 file = filePart,
                 userProfile = userProfileBody
             )
 
+            // 4. 这里的逻辑可以跟之前一样，如果风险高就弹窗
             if (imageResponse.risk_level == "high") {
-                // 触发高风险弹窗
-                AlertWindowManager.getInstance(appContext).showAlert(
-                    reason = imageResponse.reason
-                )
+                // 注意：由于在协程中，如果有 UI 操作需要切换到主线程
+                withContext(Dispatchers.Main) {
+                    // 触发高风险弹窗
+                    AlertWindowManager.getInstance(appContext).showAlert(
+                        reason = imageResponse.reason
+                    )
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
+            throw e // 抛出异常让悬浮窗的 catch 块能捕获并 Toast 提示
         }
     }
 
@@ -263,6 +309,15 @@ class ContextCoordinator private constructor(
         coordinatorScope.cancel()
         debounceJob?.cancel()
         instance = null
+    }
+
+    /**
+     * 清理指纹缓存，减轻内存压力
+     */
+    fun clearFingerprintCache() {
+        synchronized(fingerprintCache) {
+            fingerprintCache.evictAll()
+        }
     }
 }
 

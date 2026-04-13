@@ -99,6 +99,12 @@ class AlertWindowManager private constructor(
      */
     fun showAlert(reason: String) {
         try {
+            // 检查悬浮窗权限
+            if (!canDrawOverlays()) {
+                // 悬浮窗权限未开启，跳过
+                return
+            }
+            
             // 如果已存在，先移除
             removeAlert()
             
@@ -113,13 +119,26 @@ class AlertWindowManager private constructor(
             e.printStackTrace()
         }
     }
+
+    /**
+     * 检查是否可以绘制悬浮窗
+     */
+    private fun canDrawOverlays(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            android.provider.Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
+    }
     
     /**
      * 初始化警告弹窗 View
      */
     private fun initAlertView(reason: String) {
+        // 核心修复：给 Context 包装上 App 主题
+        val themedContext = android.view.ContextThemeWrapper(context, R.style.Theme_Fanzha)
         binding = LayoutAlertWindowBinding.inflate(
-            android.view.LayoutInflater.from(context)
+            android.view.LayoutInflater.from(themedContext)
         )
         alertView = binding?.root
         

@@ -19,6 +19,7 @@ import com.example.fanzha.databinding.ActivityMainBinding
 import com.example.fanzha.network.RetrofitClient
 import com.example.fanzha.stt.LocalSttManager
 import com.example.fanzha.utils.ActivityTracker
+import com.example.fanzha.utils.FloatingScanButton
 import com.example.fanzha.utils.ScreenshotUtils
 import kotlinx.coroutines.*
 import java.util.*
@@ -49,6 +50,9 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** 悬浮扫描按钮 */
+    private var floatingScanButton: FloatingScanButton? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -60,11 +64,39 @@ class MainActivity : AppCompatActivity() {
         // 初始化截图工具
         ScreenshotUtils.initMediaProjectionManager(this)
 
+        // 启动前台服务，提升进程优先级
+        startAntiFraudForegroundService()
+
+        // 检查设备类型，引导小米用户开启自启动
+        checkDeviceAndRequestPermissions()
+
         // 初始化界面
         initUI()
 
         // 启动状态监听（实时刷新权限图标颜色）
         startStatusMonitoring()
+    }
+
+    /**
+     * 启动防诈骗前台服务
+     */
+    private fun startAntiFraudForegroundService() {
+        val intent = Intent(this, com.example.fanzha.service.AntiFraudForegroundService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    /**
+     * 检查设备类型，引导小米用户开启自启动
+     */
+    private fun checkDeviceAndRequestPermissions() {
+        if (Build.MANUFACTURER.lowercase() == "xiaomi") {
+            // 可以在这里添加提示，引导用户开启自启动
+            // 例如显示一个对话框，提示用户开启自启动权限
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -93,6 +125,11 @@ class MainActivity : AppCompatActivity() {
             profiles
         )
         binding.userProfileAutoComplete.setAdapter(adapter)
+        
+        // 核心修复：设置点击监听，确保下拉菜单可以弹出
+        binding.userProfileAutoComplete.setOnClickListener {
+            binding.userProfileAutoComplete.showDropDown()
+        }
 
         // 用户画像选择监听
         binding.userProfileAutoComplete.setOnItemClickListener {
@@ -110,6 +147,25 @@ class MainActivity : AppCompatActivity() {
         // 测试发送多模态数据（文本+截图）到服务器
         binding.btnSendTestData.setOnClickListener {
             sendTestData()
+        }
+
+        // 测试弹窗功能
+        binding.btnTestAlert.setOnClickListener {
+            // 检查悬浮窗权限
+            if (!checkOverlayPermission()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    startActivity(intent)
+                }
+                Toast.makeText(this, "请先开启悬浮窗权限", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            AlertWindowManager.getInstance(this).showAlert("这是一次暴力弹窗测试！")
+        }
+
+        // 悬浮窗扫描按钮开关
+        binding.btnToggleFloatingButton.setOnClickListener {
+            toggleFloatingScanButton()
         }
 
         // --- 权限列表点击跳转与检查逻辑 ---
@@ -145,6 +201,31 @@ class MainActivity : AppCompatActivity() {
 
         // 初始化所有权限的视觉状态
         updatePermissionStatus()
+    }
+
+    /**
+     * 切换悬浮扫描按钮的显示/隐藏
+     */
+    private fun toggleFloatingScanButton() {
+        if (floatingScanButton == null) {
+            if (checkOverlayPermission()) {
+                floatingScanButton = FloatingScanButton(this)
+                floatingScanButton?.show()
+                binding.btnToggleFloatingButton.text = "关闭悬浮扫描按钮"
+                Toast.makeText(this, "悬浮扫描按钮已开启", Toast.LENGTH_SHORT).show()
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    startActivity(intent)
+                }
+                Toast.makeText(this, "请先开启悬浮窗权限", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            floatingScanButton?.hide()
+            floatingScanButton = null
+            binding.btnToggleFloatingButton.text = "开启悬浮扫描按钮"
+            Toast.makeText(this, "悬浮扫描按钮已关闭", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun handleVoiceMonitorToggle(isEnabled: Boolean) {
@@ -344,11 +425,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // 隐藏悬浮扫描按钮
+        floatingScanButton?.hide()
         mainScope.launch {
             try {
                 sttManager.release()
                 contextCoordinator.release()
             } finally { cancel() }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            // 主动清理不必要的缓存，例如图片缓存或 LruCache
+            contextCoordinator.clearFingerprintCache()
+            System.gc()
         }
     }
 }
