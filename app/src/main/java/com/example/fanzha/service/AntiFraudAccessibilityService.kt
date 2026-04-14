@@ -89,8 +89,10 @@ class AntiFraudAccessibilityService : AccessibilityService() {
         try {
             event ?: return
 
-            // 快速过滤：仅处理 WINDOW_CONTENT_CHANGED
-            if (event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            // 核心修复：不仅监听内容变化，还要监听"窗口状态变化"（也就是切换 App 或弹窗）
+            val type = event.eventType
+            if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 return
             }
 

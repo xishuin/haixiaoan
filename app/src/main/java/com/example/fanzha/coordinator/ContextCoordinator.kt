@@ -186,6 +186,9 @@ class ContextCoordinator private constructor(
             val messages = queueMutex.withLock { messageQueue.toList() }
             if (messages.isEmpty()) return
 
+            // 核心修复：提取敏感词上下文的500字
+            val contextMessages = extractHighRiskContext(messages)
+
             val request = AnalysisRequest(
                 deviceId = getDeviceId(),
                 appPackage = appContext.packageName,
@@ -193,7 +196,7 @@ class ContextCoordinator private constructor(
                 permissions = listOf("RECORD_AUDIO", "ACCESSIBILITY", "SYSTEM_ALERT_WINDOW"),
                 networkConnections = emptyList(),
                 suspiciousBehavior = listOf("检测到高危词"),
-                contextMessages = messages,
+                contextMessages = contextMessages,
                 userProfile = getUserProfile()
             )
 
@@ -203,7 +206,65 @@ class ContextCoordinator private constructor(
             }
         } catch (e: Exception) {
             e.printStackTrace()
+        } finally {
+            // 核心修复：请求发完后，彻底清空消息队列，迎接下一次抓取！
+            queueMutex.withLock {
+                messageQueue.clear()
+            }
         }
+    }
+
+    /**
+     * 提取敏感词上下文的500字
+     * 当检测到敏感词时，只发送敏感词周围的上下文，提高服务器判断效率
+     */
+    private fun extractHighRiskContext(messages: List<String>): List<String> {
+        // 将所有消息合并成一个字符串
+        val fullText = messages.joinToString(separator = " ")
+        
+        // 查找所有敏感词的位置
+        val highRiskPositions = mutableListOf<Int>()
+        for (word in HIGH_RISK_WORDS) {
+            var index = fullText.indexOf(word)
+            while (index != -1) {
+                highRiskPositions.add(index)
+                index = fullText.indexOf(word, index + word.length)
+            }
+        }
+        
+        if (highRiskPositions.isEmpty()) {
+            // 如果没有敏感词，返回一个合理长度的消息（最多5000字）
+            val limitedText = fullText.take(5000)
+            return listOf(limitedText)
+        }
+        
+        // 排序敏感词位置
+        highRiskPositions.sort()
+        
+        // 提取敏感词上下文
+        val contextLength = 5000
+        
+        // 计算覆盖所有敏感词的最小范围
+        val firstPosition = highRiskPositions[0]
+        val lastPosition = highRiskPositions.last()
+        
+        // 计算起始位置，确保不小于0
+        var start = maxOf(0, firstPosition - contextLength / 2)
+        // 计算结束位置，确保不超过文本长度
+        var end = minOf(fullText.length, lastPosition + contextLength / 2)
+        
+        // 确保提取的上下文长度不超过500字
+        if (end - start > contextLength) {
+            // 如果范围超过500字，以第一个敏感词为中心
+            start = maxOf(0, firstPosition - contextLength / 2)
+            end = minOf(fullText.length, start + contextLength)
+        }
+        
+        // 提取上下文
+        val contextText = fullText.substring(start, end)
+        
+        // 包装成列表返回
+        return listOf(contextText)
     }
 
     private suspend fun performImageAnalysis() {
