@@ -16,6 +16,7 @@ import retrofit2.http.GET
 import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
+import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 
 /**
@@ -76,6 +77,26 @@ class RetrofitClient private constructor(
 }
 
 /**
+ * 反诈核心 API 服务（原有接口 + 新增安全报告接口）
+ */
+interface AntiFraudApiService {
+    // 原有接口
+    @POST("api/analyze")
+    suspend fun analyze(@Body request: AnalysisRequest): AnalysisResponse
+
+    @Multipart
+    @POST("api/vision/analyze_image")
+    suspend fun analyzeImage(
+        @Part file: MultipartBody.Part,
+        @Part("userProfile") userProfile: RequestBody
+    ): ImageAnalysisResponse
+
+    // ===================== 【新增】安全报告接口 =====================
+    @GET("api/report/security")
+    suspend fun getSecurityReport(@Query("user_phone") userPhone: String): SecurityReportResponse
+}
+
+/**
  * 健康检查 API 服务
  */
 interface HealthApiService {
@@ -99,4 +120,14 @@ data class ImageAnalysisResponse(
     val is_true: Boolean,
     val risk_level: String,
     val reason: String
+)
+
+// ===================== 【新增】安全报告响应实体类 =====================
+data class SecurityReportResponse(
+    val code: Int,
+    val username: String,
+    val report_time: String,
+    val content: String,
+    val risk_count: Int,
+    val safe_tips: String
 )

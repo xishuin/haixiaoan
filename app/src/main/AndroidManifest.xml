@@ -36,6 +36,11 @@
             </intent-filter>
         </activity>
 
+        <!-- 新增：登录注册页面 -->
+        <activity
+            android:name=".ui.LoginActivity"
+            android:exported="false" />
+
         <service
             android:name=".service.AntiFraudAccessibilityService"
             android:exported="true"
